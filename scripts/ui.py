@@ -180,6 +180,7 @@ if is_visual_mode:
 query = st.text_input(
     "Query",
     "moody European rainy day landscape",
+    max_chars=300,
     placeholder="describe what you're looking for...",
 )
 
