@@ -8,9 +8,21 @@ type Props = {
   onFindSimilar: (uuid: string) => void;
 };
 
+const SAFE_IIIF_HOSTS = new Set(["api.nga.gov", "media.nga.gov"]);
+
+export function isSafeNgaIiifUrl(iiif?: string): iiif is string {
+  if (!iiif) return false;
+  try {
+    const parsed = new URL(iiif);
+    return parsed.protocol === "https:" && SAFE_IIIF_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 // Swap the IIIF thumbnail size up for a larger "view full size" link.
 function fullSizeUrl(iiif?: string): string {
-  if (!iiif) return "";
+  if (!isSafeNgaIiifUrl(iiif)) return "";
   return iiif.replace(/\/full\/[^/]+\//, "/full/!1600,1600/");
 }
 
@@ -60,7 +72,7 @@ export function getMatchMetrics(result: ImageResult) {
 
 export function ArtworkCard({ result, onFindSimilar }: Props) {
   const m = result.metadata || {};
-  const hasImage = Boolean(m.iiif);
+  const hasImage = isSafeNgaIiifUrl(m.iiif);
   const fullUrl = fullSizeUrl(m.iiif);
   const metrics = getMatchMetrics(result);
 

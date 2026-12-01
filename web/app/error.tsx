@@ -24,11 +24,6 @@ export default function ErrorBoundary({
       <p className="mt-2 text-sm text-stone-600 dark:text-stone-400">
         An unexpected display error occurred while rendering the collection. Your session and query can be restored.
       </p>
-      {error.message && (
-        <pre className="mt-4 max-w-full overflow-x-auto rounded-lg bg-stone-100 p-3 text-left font-mono text-xs text-stone-700 dark:bg-stone-900 dark:text-stone-300">
-          {error.message}
-        </pre>
-      )}
       <button
         onClick={() => reset()}
         className="mt-6 rounded-xl bg-stone-900 px-6 py-2.5 text-sm font-medium text-stone-100 transition-colors hover:bg-amber-950 dark:bg-stone-100 dark:text-stone-900 dark:hover:bg-amber-100"

@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MOVEMENTS, type ImageResult, type TextResult } from "@/lib/api";
-import { ArtworkCard } from "@/components/ArtworkCard";
+import { MAX_QUERY_LENGTH, sanitizeSearchQuery } from "@/lib/edge-security";
+import { ArtworkCard, isSafeNgaIiifUrl } from "@/components/ArtworkCard";
 
 const EXAMPLE_QUERIES = [
   {
@@ -80,6 +81,22 @@ export default function Home() {
   const [onlyWithImages, setOnlyWithImages] = useState(true);
   const [activeInspiration, setActiveInspiration] = useState<string | null>(null);
   const resultsRef = useRef<HTMLElement>(null);
+  const activeAbortRef = useRef<AbortController | null>(null);
+  const requestSeqRef = useRef(0);
+
+  const beginRequest = useCallback(() => {
+    activeAbortRef.current?.abort();
+    const controller = new AbortController();
+    activeAbortRef.current = controller;
+    const reqId = ++requestSeqRef.current;
+    return { controller, reqId };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      activeAbortRef.current?.abort();
+    };
+  }, []);
 
   const scrollToResults = useCallback(() => {
     setTimeout(() => {
@@ -102,7 +119,7 @@ export default function Home() {
 
   const displayedImageResults = useMemo(() => {
     if (mode === "hybrid" && onlyWithImages) {
-      return imageResults.filter((r) => Boolean(r.metadata?.iiif));
+      return imageResults.filter((r) => isSafeNgaIiifUrl(r.metadata?.iiif));
     }
     return imageResults;
   }, [mode, onlyWithImages, imageResults]);
@@ -138,20 +155,29 @@ export default function Home() {
   const runSearch = useCallback(
     async (targetQuery: string, targetMode: Mode, movements: Set<string>) => {
       if (!targetQuery.trim()) return;
+      const sanitized = sanitizeSearchQuery(targetQuery);
+      if (!sanitized.ok) {
+        setError(sanitized.error);
+        return;
+      }
 
+      const { controller, reqId } = beginRequest();
       setLoading(true);
       setError(null);
       setImageResults([]);
       setTextResults([]);
 
-      const params = new URLSearchParams({ q: targetQuery, mode: targetMode });
+      const params = new URLSearchParams({ q: sanitized.query, mode: targetMode });
       if (targetMode !== "text" && movements.size > 0) {
-        params.set("movements", Array.from(movements).join(","));
+        params.set("movements", Array.from(movements).sort().join(","));
       }
 
       try {
-        const res = await fetch(`/api/search?${params.toString()}`);
+        const res = await fetch(`/api/search?${params.toString()}`, {
+          signal: controller.signal,
+        });
         const body = await res.json();
+        if (requestSeqRef.current !== reqId) return;
         if (!res.ok) {
           setError(body.error ?? "Something went wrong.");
           return;
@@ -161,40 +187,64 @@ export default function Home() {
         } else {
           setImageResults(body.results ?? []);
         }
-        setResultLabel(`Found ${body.results?.length ?? 0} works for “${targetQuery}”`);
-      } catch {
-        setError("Couldn't reach the search backend. It may be waking up, please try again.");
+        setResultLabel(`Found ${body.results?.length ?? 0} works for “${sanitized.query}”`);
+      } catch (err) {
+        if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) {
+          return;
+        }
+        if (requestSeqRef.current === reqId) {
+          setError("Couldn't reach the search backend. It may be waking up, please try again.");
+        }
       } finally {
-        setLoading(false);
+        if (requestSeqRef.current === reqId) {
+          setLoading(false);
+        }
       }
     },
-    []
+    [beginRequest]
   );
 
-  const findSimilar = useCallback(async (uuid: string) => {
-    setLoading(true);
-    setError(null);
-    setTextResults([]);
-    scrollToResults();
+  const findSimilar = useCallback(
+    async (
+      uuid: string,
+      existingRequest?: { controller: AbortController; reqId: number }
+    ) => {
+      const { controller, reqId } = existingRequest ?? beginRequest();
+      setLoading(true);
+      setError(null);
+      setTextResults([]);
+      scrollToResults();
 
-    try {
-      const res = await fetch(`/api/similar?id=${encodeURIComponent(uuid)}`);
-      const body = await res.json();
-      if (!res.ok) {
-        setError(body.error ?? "Something went wrong.");
-        return;
+      try {
+        const res = await fetch(`/api/similar?id=${encodeURIComponent(uuid)}`, {
+          signal: controller.signal,
+        });
+        const body = await res.json();
+        if (requestSeqRef.current !== reqId) return;
+        if (!res.ok) {
+          setError(body.error ?? "Something went wrong.");
+          return;
+        }
+        setMode("images");
+        setImageResults(body.results ?? []);
+        setResultLabel(
+          body.seed_title ? `Visually similar to “${body.seed_title}”` : "Visually similar artworks"
+        );
+      } catch (err) {
+        if (controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) {
+          return;
+        }
+        if (requestSeqRef.current === reqId) {
+          setError("Couldn't reach the visual search backend. Try again in a moment.");
+        }
+      } finally {
+        if (requestSeqRef.current === reqId) {
+          setLoading(false);
+        }
       }
-      setMode("images");
-      setImageResults(body.results ?? []);
-      setResultLabel(
-        body.seed_title ? `Visually similar to “${body.seed_title}”` : "Visually similar artworks"
-      );
-    } catch {
-      setError("Couldn't reach the visual search backend. Try again in a moment.");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    },
+    [beginRequest, scrollToResults]
+  );
 
   const selectInspiration = useCallback(
     (ex: (typeof EXAMPLE_QUERIES)[number]) => {
@@ -207,23 +257,30 @@ export default function Home() {
   );
 
   const surpriseMe = useCallback(async () => {
+    const req = beginRequest();
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch("/api/random");
+      const res = await fetch("/api/random", { signal: req.controller.signal });
       const body = await res.json();
+      if (requestSeqRef.current !== req.reqId) return;
       if (!res.ok) {
         setError(body.error ?? "Something went wrong.");
         setLoading(false);
         return;
       }
-      // Seed a visual-similarity discovery flow from a random artwork
-      await findSimilar(body.uuid);
-    } catch {
-      setError("Couldn't reach the search backend. Try again.");
-      setLoading(false);
+      // Seed a visual-similarity discovery flow from a random artwork under the same request lifecycle
+      await findSimilar(body.uuid, req);
+    } catch (err) {
+      if (req.controller.signal.aborted || (err instanceof Error && err.name === "AbortError")) {
+        return;
+      }
+      if (requestSeqRef.current === req.reqId) {
+        setError("Couldn't reach the search backend. Try again.");
+        setLoading(false);
+      }
     }
-  }, [findSimilar]);
+  }, [beginRequest, findSimilar]);
 
   return (
     <div className="flex min-h-screen flex-col bg-[#fbfaf8] text-stone-900 selection:bg-amber-100 selection:text-amber-900 dark:bg-[#0c0a09] dark:text-stone-100 dark:selection:bg-amber-950 dark:selection:text-amber-200">
@@ -368,6 +425,8 @@ export default function Home() {
               <input
                 type="text"
                 value={query}
+                maxLength={MAX_QUERY_LENGTH}
+                aria-label="Search artworks"
                 placeholder={
                   mode === "text"
                     ? "Search titles, media, artists, provenance by meaning…"
@@ -376,7 +435,7 @@ export default function Home() {
                     : "Describe the visual scene (e.g. moody rainy street, portrait in candlelight)…"
                 }
                 onChange={(e) => {
-                  setQuery(e.target.value);
+                  setQuery(e.target.value.slice(0, MAX_QUERY_LENGTH));
                   setActiveInspiration(null);
                 }}
                 onKeyDown={(e) => {
@@ -412,6 +471,11 @@ export default function Home() {
               )}
             </button>
           </div>
+          {query.length >= 240 && (
+            <div className="mt-1.5 flex justify-end px-1 text-[11px] font-mono text-stone-400 dark:text-stone-500">
+              {query.length}/{MAX_QUERY_LENGTH} characters
+            </div>
+          )}
 
           {/* Curated Semantic Prompt Inspirations */}
           <div className="mt-4 flex flex-col gap-2 pt-1 border-t border-stone-100/80 dark:border-stone-800/60">
