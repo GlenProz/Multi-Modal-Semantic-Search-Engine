@@ -51,20 +51,24 @@ test("parseResultCount and validateArtworkUuid reject malformed inputs", () => {
   assert.equal(validateArtworkUuid("../../etc/passwd").ok, false);
 });
 
-test("buildCanonicalCacheKey drops client headers and normalizes param order", () => {
-  const keyA = buildCanonicalCacheKey("/api/search", {
+test("buildCanonicalCacheKey preserves zone origin, drops client headers, and normalizes param order", () => {
+  const keyA = buildCanonicalCacheKey("https://art.anchoranalytics.space", "/api/search", {
     movements: "baroque,realism",
     k: 24,
     mode: "hybrid",
     q: "storm at sea",
   });
-  const keyB = buildCanonicalCacheKey("/api/search", {
+  const keyB = buildCanonicalCacheKey("https://art.anchoranalytics.space", "/api/search", {
     q: "storm at sea",
     mode: "hybrid",
     k: 24,
     movements: "baroque,realism",
   });
   assert.equal(keyA.url, keyB.url);
+  assert.equal(
+    keyA.url,
+    "https://art.anchoranalytics.space/api/search?k=24&mode=hybrid&movements=baroque%2Crealism&q=storm+at+sea"
+  );
   assert.equal([...keyA.headers.keys()].length, 0);
 });
 
@@ -150,7 +154,7 @@ test("searchHandler shares edge cache across curl/browser headers and rejects ca
     assert.equal(resHtml.status, 502);
     assert.equal(
       store.has(
-        "https://cache.nga-art-search.internal/api/similar?id=14bc263e-2137-4eee-832d-e872578c9914&k=24"
+        "https://art.anchoranalytics.space/api/similar?id=14bc263e-2137-4eee-832d-e872578c9914&k=24"
       ),
       false
     );

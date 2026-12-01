@@ -46,7 +46,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
 
   const effectiveMovements = modeRes.mode !== "text" ? mvRes.movements : undefined;
   const cache = caches.default;
-  const cacheKey = buildCanonicalCacheKey("/api/search", {
+  const cacheKey = buildCanonicalCacheKey(url.origin, "/api/search", {
     q: qRes.cacheQuery,
     mode: modeRes.mode,
     k: kRes.k,
