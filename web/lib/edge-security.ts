@@ -152,10 +152,12 @@ export function validateArtworkUuid(
 }
 
 export function buildCanonicalCacheKey(
+  requestOrigin: string,
   pathname: string,
   params: Record<string, string | number | undefined>
 ): Request {
-  const canonical = new URL(`https://cache.nga-art-search.internal${pathname}`);
+  // Cloudflare caches.default requires the cache key URL to belong to the active zone origin.
+  const canonical = new URL(pathname, requestOrigin);
   for (const key of Object.keys(params).sort()) {
     const val = params[key];
     if (val !== undefined && val !== "") {

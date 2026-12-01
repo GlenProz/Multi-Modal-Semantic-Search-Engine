@@ -33,7 +33,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   }
 
   const cache = caches.default;
-  const cacheKey = buildCanonicalCacheKey("/api/similar", {
+  const cacheKey = buildCanonicalCacheKey(url.origin, "/api/similar", {
     id: idRes.id,
     k: kRes.k,
   });
